@@ -9,15 +9,17 @@ import json
 from urllib.parse import urldefrag, urljoin
 import frozendict
 import jsonschema.validators
-from pydantic import typing
-import jsonschema
+from typing import Any, Union, get_origin, get_args, Literal
 from formatron import schemas
 from referencing import Registry, Resource
+
+#replaced with python type hints
+#from pydantic import typing
 
 class FieldInfo(schemas.schema.FieldInfo):
     __slots__ = ("_annotation",)
 
-    def __init__(self, annotation: typing.Type, required:bool):
+    def __init__(self, annotation: type, required:bool):
         """
         Initialize the field information.
 
@@ -29,7 +31,7 @@ class FieldInfo(schemas.schema.FieldInfo):
         self._required = required
 
     @property
-    def annotation(self) -> typing.Type[typing.Any] | None:
+    def annotation(self) -> type[Any] | None:
         """
         Get the type annotation of the field.
         """
@@ -44,7 +46,7 @@ class FieldInfo(schemas.schema.FieldInfo):
     
 _counter = 0
 
-def create_schema(schema: dict[str, typing.Any], registry=Registry()) -> schemas.schema.Schema:
+def create_schema(schema: dict[str, Any], registry=Registry()) -> schemas.schema.Schema:
     """
     Create a Schema object from a JSON schema object.
 
@@ -110,7 +112,7 @@ def _resolve_new_url(uri: str, ref: str) -> str:
         uri, _ = urldefrag(urljoin(uri, ref))
     return uri
 
-def _validate_json_schema(schema: dict[str, typing.Any]) -> None:
+def _validate_json_schema(schema: dict[str, Any]) -> None:
     if "type" in schema:
         root_type = schema["type"]
         if isinstance(root_type, str):
@@ -123,7 +125,7 @@ def _validate_json_schema(schema: dict[str, typing.Any]) -> None:
             raise ValueError("Invalid 'type' specification in root schema")
     jsonschema.validate(instance=schema, schema=jsonschema.validators.Draft202012Validator.META_SCHEMA)
 
-def _convert_json_schema_to_our_schema(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[int, typing.Type])->typing.Type:
+def _convert_json_schema_to_our_schema(schema: dict[str, Any], json_schema_id_to_schema: dict[int, type])->type:
     """
     Recursively handle all types needed to fully determine the type of a schema
     """
@@ -140,15 +142,15 @@ def _convert_json_schema_to_our_schema(schema: dict[str, typing.Any], json_schem
                 fields[_property] = FieldInfo(_convert_json_schema_to_our_schema(properties[_property], json_schema_id_to_schema), required=_property in required)
         return _inferred_type
     
-def _extract_fields_from_object_type(object_type:typing.Type):
-    args = typing.get_args(object_type)
+def _extract_fields_from_object_type(object_type:type):
+    args = get_args(object_type)
     for arg in args:
-        arg = typing.get_origin(arg) or arg
+        arg = get_origin(arg) or arg
         if isinstance(arg, type) and issubclass(arg, schemas.schema.Schema):
             return arg.fields()
     return object_type.fields()
 
-def _handle_anyOf(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[int, typing.Type]) -> typing.Type:
+def _handle_anyOf(schema: dict[str, Any], json_schema_id_to_schema: dict[int, type]) -> type:
     allowed_keys = {"anyOf", "$id", "$schema"}
     assert set(schema.keys()).issubset(allowed_keys), "Only 'anyOf', '$id', and '$schema' are allowed when 'anyOf' is present"
     new_list = []
@@ -156,7 +158,7 @@ def _handle_anyOf(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[
         new_list.append(_convert_json_schema_to_our_schema(item, json_schema_id_to_schema))
     return typing.Union[tuple(new_list)]
 
-def _infer_type(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[int, typing.Type]) -> typing.Type[typing.Any | None]:
+def _infer_type(schema: dict[str, Any], json_schema_id_to_schema: dict[int, type]) -> type[Any | None]:
     """
     Infer more specific types.
     """
@@ -164,11 +166,11 @@ def _infer_type(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[in
         return _handle_anyOf(schema, json_schema_id_to_schema)
     obtained_type = _obtain_type(schema, json_schema_id_to_schema)
     if obtained_type is None:
-        obtained_type = typing.Union[str, float, int, bool, None, list[typing.Any]]
+        obtained_type = Union[str, float, int, bool, None, list[Any]]
     args = None
-    origin = typing.get_origin(obtained_type)
-    if origin is typing.Union or origin is typing.Literal or origin is list:
-        args = typing.get_args(obtained_type)
+    origin = get_origin(obtained_type)
+    if origin is Union or origin is Literal or origin is list:
+        args = get_args(obtained_type)
     if not args:
         args = [obtained_type]
     else:
@@ -182,29 +184,29 @@ def _infer_type(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[in
             args[i] = _handle_str_with_metadata(schema)
         elif arg is int or arg is float:
             args[i] = _handle_numeric_with_metadata(schema, arg)
-    if typing.get_origin(obtained_type) is typing.Union:
-        obtained_type = typing.Union[tuple(args)]
-    elif typing.get_origin(obtained_type) is typing.Literal:
-        obtained_type = typing.Literal[tuple(args)]
+    if get_origin(obtained_type) is Union:
+        obtained_type = Union[tuple(args)]
+    elif get_origin(obtained_type) is Literal:
+        obtained_type = Literal[tuple(args)]
     else:
         obtained_type = args[0]
     json_schema_id_to_schema[id(schema)] = obtained_type
     return obtained_type
 
-def _get_literal(schema: dict[str, typing.Any]) -> typing.Any:
+def _get_literal(schema: dict[str, Any]) -> Any:
     if "enum" in schema and "const" in schema:
         raise ValueError("JSON schema cannot contain both 'enum' and 'const' keywords")
     return tuple(schema["enum"]) if "enum" in schema else schema.get("const")
 
-def _handle_literal(literal: typing.Any, obtained_type: typing.Type, schema: dict[str, typing.Any], json_schema_id_to_schema: dict[int, typing.Type]) -> typing.Type:
+def _handle_literal(literal: type, obtained_type: type, schema: dict[str, Any], json_schema_id_to_schema: dict[int, type]) -> type:
     # TODO: validate literal against obtained_type
     if not isinstance(literal, tuple):
         literal = (literal,)
     literal = frozendict.deepfreeze(literal)
-    literal_type = typing.Literal[literal]
+    literal_type = Literal[literal]
     return literal_type
 
-def _handle_str_with_metadata(schema: dict[str, typing.Any]) -> typing.Type:
+def _handle_str_with_metadata(schema: dict[str, Any]) -> type:
     """
     Handle string type with metadata such as maxLength, minLength, and pattern.
     """
@@ -222,7 +224,7 @@ def _handle_str_with_metadata(schema: dict[str, typing.Any]) -> typing.Type:
         return schemas.schema.TypeWithMetadata(str, metadata)
     return str
 
-def _handle_numeric_with_metadata(schema: dict[str, typing.Any], numeric_type: typing.Type) -> typing.Type:
+def _handle_numeric_with_metadata(schema: dict[str, Any], numeric_type: type) -> type:
     """
     Handle numeric types (int or float) with metadata such as minimum, maximum, exclusiveMinimum, and exclusiveMaximum.
     """
@@ -242,7 +244,7 @@ def _handle_numeric_with_metadata(schema: dict[str, typing.Any], numeric_type: t
 
 
 
-def _create_custom_type(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[int, typing.Type]) -> typing.Type:
+def _create_custom_type(schema: dict[str, Any], json_schema_id_to_schema: dict[int, type]) -> type:
     global _counter
     fields = {}
     new_type = type(f"__json_schema_{_counter}", (schemas.schema.Schema,), {
@@ -253,7 +255,7 @@ def _create_custom_type(schema: dict[str, typing.Any], json_schema_id_to_schema:
     json_schema_id_to_schema[id(schema)] = new_type
     return new_type
 
-def _handle_list_metadata(schema: dict[str, typing.Any], json_schema_id_to_schema: dict[int, typing.Type]) -> typing.Type:
+def _handle_list_metadata(schema: dict[str, Any], json_schema_id_to_schema: dict[int, type]) -> type:
     """
     Handle cases where the obtained type is a list
     """
@@ -264,14 +266,14 @@ def _handle_list_metadata(schema: dict[str, typing.Any], json_schema_id_to_schem
         metadata["max_length"] = schema["maxItems"]
     if "prefixItems" in schema:
         metadata["prefix_items"] = tuple(_convert_json_schema_to_our_schema(i, json_schema_id_to_schema) for i in schema["prefixItems"])
-    item_type = typing.Any
+    item_type = Any
     if "items" in schema:
         if schema["items"] == False:
             metadata["additional_items"] = False
         else:
             item_type = _convert_json_schema_to_our_schema(schema["items"], json_schema_id_to_schema)
             if item_type is None:
-                item_type = typing.Any
+                item_type = Any
     if metadata:
         if "additional_items" not in metadata:
             metadata["additional_items"] = True
@@ -279,7 +281,7 @@ def _handle_list_metadata(schema: dict[str, typing.Any], json_schema_id_to_schem
     return list[item_type]
 
 
-def _obtain_type(schema: dict[str, typing.Any], json_schema_id_to_schema:dict[int, typing.Type]) -> typing.Type[typing.Any|None]:
+def _obtain_type(schema: dict[str, Any], json_schema_id_to_schema:dict[int, type]) -> type[Any|None]:
     """
     Directly obtain type information from this schema's type keyword.
     """
@@ -303,14 +305,14 @@ def _obtain_type(schema: dict[str, typing.Any], json_schema_id_to_schema:dict[in
             if "properties" in schema:
                 obtained_type = object
             else:
-                obtained_type = dict[str, typing.Any]
+                obtained_type = dict[str, Any]
         elif isinstance(json_type, collections.abc.Sequence):
             new_list = []
             for item in json_type:
                 new_schema = schema.copy()
                 new_schema["type"] = item
                 new_list.append(_obtain_type(new_schema, json_schema_id_to_schema))
-            obtained_type = typing.Union[tuple(new_list)]
+            obtained_type = Union[tuple(new_list)]
         else:
             raise TypeError(f"Unsupported type in json schema: {json_type}")
     literal = _get_literal(schema)
@@ -319,7 +321,7 @@ def _obtain_type(schema: dict[str, typing.Any], json_schema_id_to_schema:dict[in
     return obtained_type
 
 
-def _merge_referenced_schema(schema: dict[str, typing.Any], memo: set[int]):
+def _merge_referenced_schema(schema: dict[str, Any], memo: set[int]):
     keys = ["$ref", "$dynamicRef"]
     if id(schema) in memo: # Circular reference
         return None
@@ -338,7 +340,7 @@ def _merge_referenced_schema(schema: dict[str, typing.Any], memo: set[int]):
         for key, value in schema.items():
             _merge_referenced_schema(value, memo)
 
-def _merge_key(schema:dict[str, typing.Any], ref_key:str, reference_value:typing.Any):
+def _merge_key(schema: dict[str, Any], ref_key: str, reference_value: Any):
     if ref_key not in schema:
         schema[ref_key] = reference_value
         return None
@@ -357,7 +359,7 @@ def _merge_key(schema:dict[str, typing.Any], ref_key:str, reference_value:typing
     raise ValueError(f"Duplicate keys in schema referenced by {ref_key} in JSON schema: {schema} is not supported")
     
 
-def _recursive_resolve_reference(base_uri: str, schema: typing.Any, registry: Registry, memo: set[int]):
+def _recursive_resolve_reference(base_uri: str, schema: Any, registry: Registry, memo: set[int]):
     if id(schema) in memo:
         return schema
     memo.add(id(schema))
@@ -379,7 +381,7 @@ def _recursive_resolve_reference(base_uri: str, schema: typing.Any, registry: Re
             _recursive_resolve_reference(base_uri, value, registry, memo)
     return schema
 
-def _resolve_reference(schema: dict[str, typing.Any], key: str, resolver: typing.Any):
+def _resolve_reference(schema: dict[str, Any], key: str, resolver: Any):
     resolved = resolver.lookup(schema[key])
     if resolved.contents is schema:
         raise ValueError(f"Circular self reference detected in JSON schema: {schema}")

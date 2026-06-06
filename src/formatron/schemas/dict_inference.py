@@ -3,9 +3,10 @@ This module contains utilities for inferring schemas from dictionaries.
 """
 import collections.abc
 import json
-from typing import Any, Type
+from typing import Any, Union, get_origin
 
-from pydantic import typing
+#replaced with python type hints
+#from pydantic import typing
 
 from formatron import schemas
 
@@ -13,7 +14,7 @@ from formatron import schemas
 class FieldInfo(schemas.schema.FieldInfo):
     __slots__ = ("_annotation",)
 
-    def __init__(self, annotation: typing.Type):
+    def __init__(self, annotation: type[Any]):
         """
         Initialize the field information.
 
@@ -23,7 +24,7 @@ class FieldInfo(schemas.schema.FieldInfo):
         self._annotation = annotation
 
     @property
-    def annotation(self) -> typing.Type[typing.Any] | None:
+    def annotation(self) -> type[Any] | None:
         """
         Get the type annotation of the field.
         """
@@ -37,34 +38,33 @@ class FieldInfo(schemas.schema.FieldInfo):
         return True
 
 
-def _infer_type(value: Any) -> Type[Any]:
+def _infer_type(value: Any) -> type[Any]:
     if isinstance(value, collections.abc.Mapping):
         return infer_mapping(value)
     elif isinstance(value, collections.abc.Sequence) and not isinstance(value, str):
         # Handle sequences with possibly heterogeneous elements
         if not value:
-            return collections.Sequence[Any]
+            return collections.abc.Sequence[Any]
         element_types = set()
         for element in value:
             element_type = type(element)
             # Check for dictionary
-            original = typing.get_origin(element_type)
+            original = get_origin(element_type)
             if original is None:
                 original = element_type
-            if original is typing.Mapping or isinstance(original, type) and issubclass(original,
-                                                                                       collections.abc.Mapping):
+            if original is collections.abc.Mapping or isinstance(original, type) and issubclass(original, collections.abc.Mapping):
                 element_types.add(infer_mapping(element))
             else:
                 element_types.add(element_type)
         if len(element_types) == 1:
             return collections.abc.Sequence[next(iter(element_types))]
-        union_type = typing.Union[tuple(element_types)]
+        union_type = Union[tuple(element_types)]
         return collections.abc.Sequence[union_type]
     else:
         return type(value)
 
 
-def infer_mapping(mapping: collections.abc.Mapping[str, Any]) -> typing.Type[schemas.schema.Schema]:
+def infer_mapping(mapping: collections.abc.Mapping[str, Any]) -> type[schemas.schema.Schema]:
     """
     Recursively infer a schema from a mapping.
 
