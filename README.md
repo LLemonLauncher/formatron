@@ -6,6 +6,7 @@
 ![PyPI Downloads](https://static.pepy.tech/badge/formatron)
 
 **[Formatron's technical report](https://arxiv.org/abs/2506.01151) is now available!**
+**Now pydantic v2 ready! (for exllammav3)**
 
 Formatron allows users to control the output format of language models
 with minimal overhead. It is lightweight, user-friendly,
